@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 // Matches the flag in ComingSoonOverlay.tsx — flip both together when launching.
-const COMING_SOON = true;
+const COMING_SOON = false;
 
 export function middleware(request: NextRequest) {
   if (COMING_SOON && request.nextUrl.pathname.startsWith("/book")) {
