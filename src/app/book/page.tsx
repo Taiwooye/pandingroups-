@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useMemo, useEffect, Suspense } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -11,6 +11,7 @@ import { useBarsLoungeList } from "@/hooks/queries/useBarsLounge";
 import { useDamageChargeList, usePolicyList } from "@/hooks/queries/usePolicies";
 import PolicyCards from "@/components/PolicyCards";
 import DatePicker from "@/components/DatePicker";
+import Turnstile, { captchaSiteKeyFromError } from "@/components/Turnstile";
 import { ApiRoom, ApiApartment, ApiVenue, ApiBar, ApiDamageCharge, ApiPolicy } from "@/types";
 import * as bookingsApi from "@/services/endpoints/bookings";
 
@@ -264,6 +265,16 @@ function BookContent() {
   }, [barsResult]);
 
   const [bookingRef] = useState(generateRef);
+  // Anti-spam: hidden honeypot field and time spent on the form.
+  const [website, setWebsite] = useState("");
+  const formStartedAt = useRef(0);
+  // Security check, shown only when the API flags a submission as suspicious.
+  const [captchaSiteKey, setCaptchaSiteKey] = useState("");
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaRound, setCaptchaRound] = useState(0);
+  useEffect(() => {
+    formStartedAt.current = Date.now();
+  }, []);
   const [agreedToPolicy, setAgreedToPolicy] = useState(false);
 
   const [form, setForm] = useState<FormData>({
@@ -389,6 +400,9 @@ function BookContent() {
         guest_phone: `${form.countryCode}${form.phone}`,
         num_guests: parseInt(form.guests) || 1,
         message: form.specialRequests || undefined,
+        website: website || undefined,
+        form_elapsed_ms: Date.now() - formStartedAt.current,
+        captcha_token: captchaToken || undefined,
       };
       if (form.service === "hotel" || form.service === "apartment") {
         const numericId = form.service === "hotel"
@@ -427,11 +441,20 @@ function BookContent() {
         }
       }
       setStep("done");
-    } catch {
+    } catch (err) {
+      const siteKey = captchaSiteKeyFromError(err);
+      if (siteKey) {
+        setCaptchaSiteKey(siteKey);
+        setCaptchaToken("");
+        setCaptchaRound((n) => n + 1);
+        setBookingError("Please complete the security check below, then confirm again.");
+        setStep("payment");
+        return;
+      }
       setBookingError("We could not submit your booking. Please check your connection and try again, or call +234 (0) 705 442 2968.");
       setStep("payment");
     }
-  }, [form, roomsResult, aptsResult, venuesResult, barsResult]);
+  }, [form, website, captchaToken, roomsResult, aptsResult, venuesResult, barsResult]);
 
   // Step: Services
 
@@ -679,6 +702,13 @@ function BookContent() {
             {/* Form */}
             <div className="lg:col-span-2">
               <form onSubmit={handleProceed} className="space-y-8">
+                {/* Honeypot: hidden from people, filled in by bots */}
+                <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+                  <label>
+                    Website
+                    <input type="text" name="website" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
+                  </label>
+                </div>
 
                 {/* Personal details */}
                 <div className="bg-white rounded-2xl border border-cream-dark shadow-sm p-6 space-y-5">
@@ -1052,6 +1082,8 @@ function BookContent() {
               </svg>
               <p className="text-gold-dark">Booking held for <strong>24 hours</strong>. Not confirmed until payment is received. Call <strong>+234 (0) 705 442 2968</strong> for urgent help.</p>
             </div>
+
+            {captchaSiteKey && <Turnstile key={captchaRound} siteKey={captchaSiteKey} onToken={setCaptchaToken} />}
 
             {bookingError && (
               <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{bookingError}</p>

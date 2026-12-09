@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import PageHero from "@/components/PageHero";
 import DatePicker from "@/components/DatePicker";
 import * as bookingsApi from "@/services/endpoints/bookings";
+import Turnstile, { captchaSiteKeyFromError } from "@/components/Turnstile";
 import ComingSoonOverlay, { COMING_SOON } from "@/components/ComingSoonOverlay";
 
 // YYYY-MM-DD in the visitor's local time zone
@@ -44,6 +45,16 @@ export default function ContactPage() {
   const [sending, setSending] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [bookingRef, setBookingRef] = useState("");
+  // Anti-spam: hidden honeypot field and time spent on the form.
+  const [website, setWebsite] = useState("");
+  const formStartedAt = useRef(0);
+  // Security check, shown only when the API flags a submission as suspicious.
+  const [captchaSiteKey, setCaptchaSiteKey] = useState("");
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [captchaRound, setCaptchaRound] = useState(0);
+  useEffect(() => {
+    formStartedAt.current = Date.now();
+  }, []);
 
   const today = toDateInput(new Date());
   const minCheckOut = addDays(form.checkIn || today, 1);
@@ -99,10 +110,21 @@ export default function ContactPage() {
         guest_email: form.email.trim(),
         guest_phone: form.phone.trim() || undefined,
         message: message || undefined,
+        website: website || undefined,
+        form_elapsed_ms: Date.now() - formStartedAt.current,
+        captcha_token: captchaToken || undefined,
       });
       setBookingRef(result?.data?.booking_ref ?? "");
       setSubmitted(true);
-    } catch {
+    } catch (err) {
+      const siteKey = captchaSiteKeyFromError(err);
+      if (siteKey) {
+        setCaptchaSiteKey(siteKey);
+        setCaptchaToken("");
+        setCaptchaRound((n) => n + 1);
+        setSubmitError("Please complete the security check below, then press Send Enquiry again.");
+        return;
+      }
       setSubmitError("We could not send your enquiry. Please check your connection and try again, or call +234 (0) 705 442 2968.");
     } finally {
       setSending(false);
@@ -225,6 +247,13 @@ export default function ContactPage() {
                 </div>
               ) : (
                 <form onSubmit={handleSubmit} className="space-y-5">
+                  {/* Honeypot: hidden from people, filled in by bots */}
+                  <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+                    <label>
+                      Website
+                      <input type="text" name="website" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
+                    </label>
+                  </div>
                   <h2 className="text-2xl font-serif font-semibold text-wine mb-2">Make a Reservation</h2>
                   <p className="text-slate-500 text-sm mb-6">Fill in the form below and our team will get back to you promptly.</p>
 
@@ -336,6 +365,8 @@ export default function ContactPage() {
                       className="w-full px-4 py-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-gold/40 resize-none placeholder-slate-400"
                     />
                   </div>
+
+                  {captchaSiteKey && <Turnstile key={captchaRound} siteKey={captchaSiteKey} onToken={setCaptchaToken} />}
 
                   {submitError && (
                     <p className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-3">{submitError}</p>
